@@ -5,6 +5,7 @@ import {
   createReservation,
   listReservations,
 } from '../api/reservationsApi';
+import { requestSimulatedPayment } from '../api/paymentsApi';
 import type { Reservation, ReservationStatus } from '../types';
 
 // Las escrituras son asíncronas (BFF -> SNS -> SQS -> Lambda), así que la lista se
@@ -35,6 +36,7 @@ export const ReservationsView: React.FC = () => {
   const [reservations, setReservations] = useState<Reservation[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [paymentInProgressId, setPaymentInProgressId] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [notice, setNotice] = useState('');
   const [statusFilter, setStatusFilter] = useState<ReservationStatus | ''>('');
@@ -101,6 +103,20 @@ export const ReservationsView: React.FC = () => {
     }
   };
 
+  const simulatePayment = async (reservationId: string) => {
+    setErrorMessage('');
+    setNotice('');
+    setPaymentInProgressId(reservationId);
+    try {
+      const payment = await requestSimulatedPayment(reservationId);
+      setNotice(`Pago simulado ${payment.paymentId} aceptado. Las dos etapas se procesan en segundo plano.`);
+    } catch (error) {
+      setErrorMessage(getErrorMessage(error));
+    } finally {
+      setPaymentInProgressId(null);
+    }
+  };
+
   // Funciones del Formulario
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>
@@ -149,9 +165,9 @@ export const ReservationsView: React.FC = () => {
         guests: formData.guests,
         notes: formData.notes.trim() || undefined,
       });
-      setNotice(
-        `Reserva ${created.id} en cola. La Lambda la confirma en unos segundos.`
-      );
+      setNotice(created.kafkaEventWarning
+        ? `Reserva ${created.id} aceptada. ${created.kafkaEventWarning}`
+        : `Reserva ${created.id} en cola. La Lambda la confirma en unos segundos.`);
       closeModal();
       window.setTimeout(() => void loadReservations(), 1500);
     } catch (error) {
@@ -278,13 +294,23 @@ export const ReservationsView: React.FC = () => {
                 >
                   {/* Botones contextuales según el estado */}
                   {(res.status === 'PENDIENTE' || res.status === 'CONFIRMADA') && (
-                    <button
-                      className="btn-primary"
-                      style={{ padding: '6px 12px', fontSize: '0.8rem' }}
-                      onClick={() => void changeReservationStatusById(res.id, 'CHECKED_IN')}
-                    >
-                      Check-In
-                    </button>
+                    <>
+                      <button
+                        className="btn-secondary"
+                        style={{ padding: '6px 12px', fontSize: '0.8rem' }}
+                        disabled={paymentInProgressId === res.id}
+                        onClick={() => void simulatePayment(res.id)}
+                      >
+                        {paymentInProgressId === res.id ? 'Procesando...' : 'Simular pago'}
+                      </button>
+                      <button
+                        className="btn-primary"
+                        style={{ padding: '6px 12px', fontSize: '0.8rem' }}
+                        onClick={() => void changeReservationStatusById(res.id, 'CHECKED_IN')}
+                      >
+                        Check-In
+                      </button>
+                    </>
                   )}
 
                   {res.status === 'CHECKED_IN' && (
