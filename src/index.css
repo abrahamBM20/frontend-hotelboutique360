@@ -1,12 +1,12 @@
 :root {
-  --primary-color: #3b0764;    /* Morado oscuro para el Navbar */
-  --accent-color: #8b5cf6;     /* Lila/Violeta para botones principales */
-  --accent-hover: #7c3aed;     /* Lila oscuro al pasar el cursor */
-  --bg-color: #faf5ff;         /* Fondo blanco con un matiz lila ultra suave */
-  --card-bg: #ffffff;          /* Blanco puro para tarjetas */
-  --text-main: #1e1b4b;        /* Texto principal violeta muy oscuro */
-  --text-muted: #6b21a8;       /* Texto secundario en tono morado */
-  --border-color: #f3e8ff;     /* Bordes lila muy claro */
+  --primary-color: #3b0764;
+  --accent-color: #8b5cf6;
+  --accent-hover: #7c3aed;
+  --bg-color: #faf5ff;
+  --card-bg: #ffffff;
+  --text-main: #1e1b4b;
+  --text-muted: #6b21a8;
+  --border-color: #f3e8ff;
 }
 
 *, *::before, *::after {
@@ -215,7 +215,6 @@ body {
   flex-wrap: wrap;
 }
 
-/* Tarjetas y Contenedores */
 .card {
   background: var(--card-bg);
   border: 1px solid var(--border-color);
@@ -287,7 +286,6 @@ body {
   min-width: 0;
 }
 
-/* Botones */
 .btn-primary {
   background-color: var(--accent-color);
   color: white;
@@ -312,7 +310,6 @@ body {
   cursor: pointer;
 }
 
-/* Tablas */
 .table-custom {
   width: 100%;
   border-collapse: collapse;
@@ -332,13 +329,13 @@ body {
   text-transform: uppercase;
 }
 
-/* Badges / Etiquetas */
 .badge {
   padding: 4px 10px;
   border-radius: 20px;
   font-size: 0.75rem;
   font-weight: bold;
 }
+
 .badge-success { background: #f3e8ff; color: #6b21a8; }
 .badge-warning { background: #fef3c7; color: #b45309; }
 
