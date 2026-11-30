@@ -44,6 +44,8 @@ export interface Reservation {
   notes?: string | null;
   requestedAt?: string | null;
   updatedAt?: string | null;
+  kafkaEventStatus?: 'PUBLISHED' | 'FAILED' | null;
+  kafkaEventWarning?: string | null;
 }
 
 /** Cuerpo de POST /api/v1/reservations. */

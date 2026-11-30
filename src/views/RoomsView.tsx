@@ -166,9 +166,9 @@ export const RoomsView: React.FC<RoomsProps> = ({ userRoles }) => {
         checkOut: bookingForm.checkOut || undefined,
         guests: bookingForm.guests,
       });
-      setBookingNotice(
-        `Reserva ${created.id} en cola para la habitación ${bookingRoom.roomNumber}.`
-      );
+      setBookingNotice(created.kafkaEventWarning
+        ? `Reserva ${created.id} aceptada. ${created.kafkaEventWarning}`
+        : `Reserva ${created.id} en cola para la habitación ${bookingRoom.roomNumber}.`);
       setBookingRoom(null);
     } catch (error) {
       setBookingError(getErrorMessage(error));

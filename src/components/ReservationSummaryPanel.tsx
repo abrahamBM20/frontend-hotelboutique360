@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { isAxiosError } from 'axios';
 import { listReservations } from '../api/reservationsApi';
+import { requestSimulatedPayment } from '../api/paymentsApi';
 import type { Reservation, UserRole } from '../types';
 
 interface PanelProps {
@@ -11,6 +12,11 @@ const todayISO = () => new Date().toISOString().split('T')[0];
 
 const money = (value: number) =>
   `$${value.toLocaleString('es-CL', { maximumFractionDigits: 0 })}`;
+
+const reservationMoney = (value?: number | null) =>
+  value == null
+    ? '—'
+    : `$${Number(value).toLocaleString('es-CL', { maximumFractionDigits: 2 })} USD`;
 
 /**
  * Panel de reservas con datos reales.
@@ -25,6 +31,8 @@ export default function ReservationSummaryPanel({ userRoles }: PanelProps) {
   const [reservations, setReservations] = useState<Reservation[]>([]);
   const [errorMessage, setErrorMessage] = useState('');
   const [isLoading, setIsLoading] = useState(true);
+  const [paymentInProgressId, setPaymentInProgressId] = useState<string | null>(null);
+  const [paymentNotice, setPaymentNotice] = useState('');
 
   useEffect(() => {
     const load = async () => {
@@ -48,11 +56,37 @@ export default function ReservationSummaryPanel({ userRoles }: PanelProps) {
     return () => window.clearInterval(timer);
   }, []);
 
+  const payReservation = async (reservationId: string) => {
+    setErrorMessage('');
+    setPaymentNotice('');
+    setPaymentInProgressId(reservationId);
+
+    try {
+      const payment = await requestSimulatedPayment(reservationId);
+      setPaymentNotice(
+        `Pago simulado ${payment.paymentId} aceptado. Se procesará en segundo plano; no se realizará un cargo real.`
+      );
+    } catch (error) {
+      if (isAxiosError(error)) {
+        const data = error.response?.data;
+        const detail =
+          typeof data === 'string'
+            ? data
+            : (data?.message ?? data?.error ?? error.message);
+        setErrorMessage(`HTTP ${error.response?.status ?? 'sin respuesta'}: ${detail}`);
+      } else {
+        setErrorMessage(error instanceof Error ? error.message : 'Error desconocido');
+      }
+    } finally {
+      setPaymentInProgressId(null);
+    }
+  };
+
   if (isLoading) {
     return <p>Cargando reservas...</p>;
   }
 
-  if (errorMessage) {
+  if (errorMessage && (isStaff || reservations.length === 0)) {
     return (
       <p role="alert" style={{ color: '#b91c1c' }}>
         {errorMessage}
@@ -64,21 +98,19 @@ export default function ReservationSummaryPanel({ userRoles }: PanelProps) {
   const pendientes = reservations.filter((r) => r.status === 'PENDIENTE');
   const confirmadas = reservations.filter((r) => r.status === 'CONFIRMADA');
   const enHabitacion = reservations.filter((r) => r.status === 'CHECKED_IN');
-  const finalizadas = reservations.filter((r) => r.status === 'CHECKED_OUT');
   const checkInsHoy = reservations.filter((r) => r.checkIn === today);
   const ingresos = reservations
     .filter((r) => r.status === 'CHECKED_IN' || r.status === 'CHECKED_OUT')
     .reduce((total, r) => total + Number(r.totalAmount ?? 0), 0);
 
-  // Vista del huésped: su reserva activa.
+  // Vista del huésped: todas sus reservas y pago simulado por reserva.
   if (!isStaff) {
-    const activa =
-      enHabitacion[0] ?? confirmadas[0] ?? pendientes[0] ?? finalizadas[0] ?? null;
-
-    if (!activa) {
+    if (reservations.length === 0) {
       return (
         <div className="card" style={{ background: '#faf5ff' }}>
-          <h4 style={{ color: '#3b0764', marginTop: 0, marginBottom: '10px' }}>Aún no tienes reservas</h4>
+          <h4 style={{ color: '#3b0764', marginTop: 0, marginBottom: '10px' }}>
+            Aún no tienes reservas
+          </h4>
           <p style={{ color: '#6b21a8', marginBottom: '20px' }}>
             Explora nuestras habitaciones y reserva tu próxima visita.
           </p>
@@ -87,40 +119,76 @@ export default function ReservationSummaryPanel({ userRoles }: PanelProps) {
     }
 
     return (
-      <div className="card">
-        <h4 style={{ color: '#3b0764', marginTop: 0, marginBottom: '15px' }}>Tu Reserva Activa</h4>
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: '20px',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-          }}
-        >
-          <div style={{ flex: '1 1 200px' }}>
-            <p style={{ margin: '5px 0' }}>
-              <strong>Habitación:</strong> {activa.roomNumber}
-              {activa.roomType ? ` (${activa.roomType})` : ''}
-            </p>
-            <p style={{ margin: '5px 0' }}>
-              <strong>Check-In:</strong> {activa.checkIn}
-            </p>
-            {activa.checkOut && (
-              <p style={{ margin: '5px 0' }}>
-                <strong>Check-Out:</strong> {activa.checkOut}
-              </p>
-            )}
-          </div>
-          <div style={{ flex: '0 0 auto' }}>
-            <span
-              className="badge badge-success"
-              style={{ fontSize: '1rem', padding: '8px 16px' }}
-            >
-              {activa.status}
-            </span>
-          </div>
-        </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <h3 style={{ color: '#3b0764', margin: 0 }}>Mis reservas</h3>
+        {paymentNotice && (
+          <p role="status" style={{ color: '#047857', margin: 0 }}>
+            {paymentNotice}
+          </p>
+        )}
+        {reservations.map((reservation) => {
+          const canPay =
+            reservation.status === 'PENDIENTE' || reservation.status === 'CONFIRMADA';
+
+          return (
+            <article className="card" key={reservation.id}>
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: '16px',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <div style={{ flex: '1 1 220px' }}>
+                  <h4 style={{ color: '#3b0764', margin: '0 0 10px' }}>
+                    Reserva {reservation.id.slice(0, 8)}
+                  </h4>
+                  <p style={{ margin: '5px 0' }}>
+                    <strong>Habitación:</strong> {reservation.roomNumber}
+                    {reservation.roomType ? ` (${reservation.roomType})` : ''}
+                  </p>
+                  <p style={{ margin: '5px 0' }}>
+                    <strong>Check-In:</strong> {reservation.checkIn}
+                    {reservation.checkOut ? ` · Check-Out: ${reservation.checkOut}` : ''}
+                  </p>
+                  <p style={{ margin: '5px 0' }}>
+                    <strong>Total:</strong> {reservationMoney(reservation.totalAmount)}
+                  </p>
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: '10px',
+                    alignItems: 'center',
+                  }}
+                >
+                  <span className="badge badge-success">{reservation.status}</span>
+                  {canPay && (
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      disabled={paymentInProgressId === reservation.id}
+                      onClick={() => void payReservation(reservation.id)}
+                    >
+                      {paymentInProgressId === reservation.id ? 'Enviando...' : 'Pagar'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </article>
+          );
+        })}
+        {errorMessage && (
+          <p role="alert" style={{ color: '#b91c1c', margin: 0 }}>
+            {errorMessage}
+          </p>
+        )}
+        <p style={{ color: '#6b21a8', margin: 0 }}>
+          El pago es una simulación asíncrona; no se procesan tarjetas ni se cobra dinero real.
+        </p>
       </div>
     );
   }
