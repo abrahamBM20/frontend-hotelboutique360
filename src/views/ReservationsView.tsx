@@ -5,7 +5,8 @@ import {
   createReservation,
   listReservations,
 } from '../api/reservationsApi';
-import { requestSimulatedPayment } from '../api/paymentsApi';
+import { requestPayment } from '../api/paymentsApi';
+import { useToast } from '../components/toastContext';
 import type { Reservation, ReservationStatus } from '../types';
 
 // Las escrituras son asíncronas (BFF -> SNS -> SQS -> Lambda), así que la lista se
@@ -33,12 +34,11 @@ const getErrorMessage = (error: unknown) => {
 };
 
 export const ReservationsView: React.FC = () => {
+  const toast = useToast();
   const [reservations, setReservations] = useState<Reservation[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [paymentInProgressId, setPaymentInProgressId] = useState<string | null>(null);
-  const [errorMessage, setErrorMessage] = useState('');
-  const [notice, setNotice] = useState('');
   const [statusFilter, setStatusFilter] = useState<ReservationStatus | ''>('');
 
   // Estados para el Modal de nueva reserva
@@ -62,15 +62,21 @@ export const ReservationsView: React.FC = () => {
   // El cargador vive en un ref para poder refrescar la tabla desde los handlers
   // (tras crear o cambiar una reserva) sin duplicar la lógica.
   const loadRef = useRef<() => Promise<void>>(async () => {});
+  const loadErrorToastId = useRef<number | null>(null);
 
   useEffect(() => {
     const load = async () => {
       try {
         const data = await listReservations({ limit: 200 });
         setReservations(data);
-        setErrorMessage('');
+        if (loadErrorToastId.current !== null) {
+          toast.dismiss(loadErrorToastId.current);
+          loadErrorToastId.current = null;
+        }
       } catch (error) {
-        setErrorMessage(getErrorMessage(error));
+        if (loadErrorToastId.current === null) {
+          loadErrorToastId.current = toast.notify(getErrorMessage(error), 'error', 0);
+        }
       } finally {
         setIsLoading(false);
       }
@@ -81,8 +87,14 @@ export const ReservationsView: React.FC = () => {
     const timer = window.setInterval(() => {
       void load();
     }, REFRESH_MS);
-    return () => window.clearInterval(timer);
-  }, []);
+    return () => {
+      window.clearInterval(timer);
+      if (loadErrorToastId.current !== null) {
+        toast.dismiss(loadErrorToastId.current);
+        loadErrorToastId.current = null;
+      }
+    };
+  }, [toast]);
 
   const loadReservations = () => loadRef.current();
 
@@ -91,27 +103,29 @@ export const ReservationsView: React.FC = () => {
     id: string,
     newStatus: ReservationStatus
   ) => {
-    setErrorMessage('');
-    setNotice('');
+    const notificationId = toast.notify('Actualizando estado de la reserva...', 'loading');
     try {
       const result = await changeReservationStatus(id, newStatus);
-      setNotice(result.message);
+      toast.update(notificationId, result.message, 'success');
       // El cambio lo aplica la Lambda: recargamos a la vuelta para verlo reflejado.
       window.setTimeout(() => void loadReservations(), 1200);
     } catch (error) {
-      setErrorMessage(getErrorMessage(error));
+      toast.update(notificationId, getErrorMessage(error), 'error');
     }
   };
 
-  const simulatePayment = async (reservationId: string) => {
-    setErrorMessage('');
-    setNotice('');
+  const processPayment = async (reservationId: string) => {
     setPaymentInProgressId(reservationId);
+    const notificationId = toast.notify('Procesando pago...', 'loading');
     try {
-      const payment = await requestSimulatedPayment(reservationId);
-      setNotice(`Pago simulado ${payment.paymentId} aceptado. Las dos etapas se procesan en segundo plano.`);
+      const payment = await requestPayment(reservationId);
+      toast.update(
+        notificationId,
+        `Solicitud de pago ${payment.paymentId} aceptada. El estado se actualizará en segundo plano.`,
+        'success',
+      );
     } catch (error) {
-      setErrorMessage(getErrorMessage(error));
+      toast.update(notificationId, getErrorMessage(error), 'error');
     } finally {
       setPaymentInProgressId(null);
     }
@@ -153,8 +167,7 @@ export const ReservationsView: React.FC = () => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
-    setErrorMessage('');
-    setNotice('');
+    const notificationId = toast.notify('Enviando solicitud de reserva...', 'loading');
 
     try {
       const created = await createReservation({
@@ -165,13 +178,17 @@ export const ReservationsView: React.FC = () => {
         guests: formData.guests,
         notes: formData.notes.trim() || undefined,
       });
-      setNotice(created.kafkaEventWarning
-        ? `Reserva ${created.id} aceptada. ${created.kafkaEventWarning}`
-        : `Reserva ${created.id} en cola. La Lambda la confirma en unos segundos.`);
+      toast.update(
+        notificationId,
+        created.kafkaEventWarning
+          ? `Reserva ${created.id} aceptada. ${created.kafkaEventWarning}`
+          : `Reserva ${created.id} en cola. Se confirmará en unos segundos.`,
+        created.kafkaEventWarning ? 'warning' : 'success',
+      );
       closeModal();
       window.setTimeout(() => void loadReservations(), 1500);
     } catch (error) {
-      setErrorMessage(getErrorMessage(error));
+      toast.update(notificationId, getErrorMessage(error), 'error');
     } finally {
       setIsSaving(false);
     }
@@ -244,16 +261,6 @@ export const ReservationsView: React.FC = () => {
         </div>
       </div>
 
-      {errorMessage && (
-        <p role="alert" style={{ color: '#b91c1c' }}>
-          {errorMessage}
-        </p>
-      )}
-      {notice && (
-        <p role="status" style={{ color: '#047857' }}>
-          {notice}
-        </p>
-      )}
       {isLoading && <p>Cargando reservas...</p>}
 
       {/* Tabla de Reservas */}
@@ -299,9 +306,9 @@ export const ReservationsView: React.FC = () => {
                         className="btn-secondary"
                         style={{ padding: '6px 12px', fontSize: '0.8rem' }}
                         disabled={paymentInProgressId === res.id}
-                        onClick={() => void simulatePayment(res.id)}
+                        onClick={() => void processPayment(res.id)}
                       >
-                        {paymentInProgressId === res.id ? 'Procesando...' : 'Simular pago'}
+                        Procesar pago
                       </button>
                       <button
                         className="btn-primary"
@@ -528,7 +535,7 @@ export const ReservationsView: React.FC = () => {
                   Cancelar
                 </button>
                 <button type="submit" className="btn-primary" style={{ flex: 1 }} disabled={isSaving}>
-                  {isSaving ? 'Enviando...' : 'Guardar Reserva'}
+                  Guardar Reserva
                 </button>
               </div>
             </form>
