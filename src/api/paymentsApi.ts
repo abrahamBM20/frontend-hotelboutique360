@@ -9,7 +9,7 @@ export interface PaymentAccepted {
   message: string;
 }
 
-export const requestSimulatedPayment = async (
+export const requestPayment = async (
   reservationId: string,
   currency = 'USD'
 ): Promise<PaymentAccepted> => {

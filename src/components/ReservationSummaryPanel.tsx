@@ -1,12 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { isAxiosError } from 'axios';
 import { listReservations } from '../api/reservationsApi';
-import { requestSimulatedPayment } from '../api/paymentsApi';
+import { requestPayment } from '../api/paymentsApi';
+import PaymentCheckout from './PaymentCheckout';
+import { useToast } from './toastContext';
 import type { Reservation, UserRole } from '../types';
 
 interface PanelProps {
   userRoles: UserRole[];
 }
+
+const PAYMENT_FEEDBACK_MIN_MS = 2000;
 
 const todayISO = () => new Date().toISOString().split('T')[0];
 
@@ -27,24 +31,35 @@ const reservationMoney = (value?: number | null) =>
  */
 export default function ReservationSummaryPanel({ userRoles }: PanelProps) {
   const isStaff = userRoles.includes('ADMIN') || userRoles.includes('RECEPCIONISTA');
+  const toast = useToast();
 
   const [reservations, setReservations] = useState<Reservation[]>([]);
-  const [errorMessage, setErrorMessage] = useState('');
+  const [loadError, setLoadError] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [paymentInProgressId, setPaymentInProgressId] = useState<string | null>(null);
-  const [paymentNotice, setPaymentNotice] = useState('');
+  const [checkoutReservation, setCheckoutReservation] = useState<Reservation | null>(null);
+  const loadErrorToastId = useRef<number | null>(null);
 
   useEffect(() => {
     const load = async () => {
       try {
         const data = await listReservations({ limit: 200 });
         setReservations(data);
-        setErrorMessage('');
+        setLoadError(false);
+        if (loadErrorToastId.current !== null) {
+          toast.dismiss(loadErrorToastId.current);
+          loadErrorToastId.current = null;
+        }
       } catch (error) {
+        let message: string;
         if (isAxiosError(error)) {
-          setErrorMessage(`HTTP ${error.response?.status ?? 'sin respuesta'}: ${error.message}`);
+          message = `HTTP ${error.response?.status ?? 'sin respuesta'}: ${error.message}`;
         } else {
-          setErrorMessage(error instanceof Error ? error.message : 'Error desconocido');
+          message = error instanceof Error ? error.message : 'Error desconocido';
+        }
+        setLoadError(true);
+        if (loadErrorToastId.current === null) {
+          loadErrorToastId.current = toast.notify(message, 'error', 0);
         }
       } finally {
         setIsLoading(false);
@@ -53,19 +68,32 @@ export default function ReservationSummaryPanel({ userRoles }: PanelProps) {
 
     void load();
     const timer = window.setInterval(() => void load(), 15000);
-    return () => window.clearInterval(timer);
-  }, []);
+    return () => {
+      window.clearInterval(timer);
+      if (loadErrorToastId.current !== null) {
+        toast.dismiss(loadErrorToastId.current);
+        loadErrorToastId.current = null;
+      }
+    };
+  }, [toast]);
 
   const payReservation = async (reservationId: string) => {
-    setErrorMessage('');
-    setPaymentNotice('');
     setPaymentInProgressId(reservationId);
+    const notificationId = toast.notify('Procesando pago...', 'loading');
 
     try {
-      const payment = await requestSimulatedPayment(reservationId);
-      setPaymentNotice(
-        `Pago simulado ${payment.paymentId} aceptado. Se procesará en segundo plano; no se realizará un cargo real.`
+      const requestStartedAt = Date.now();
+      const payment = await requestPayment(reservationId);
+      const remainingDelay = PAYMENT_FEEDBACK_MIN_MS - (Date.now() - requestStartedAt);
+      if (remainingDelay > 0) {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, remainingDelay));
+      }
+      toast.update(
+        notificationId,
+        `Solicitud de pago ${payment.paymentId} recibida. El estado se actualizará en unos segundos.`,
+        'success',
       );
+      setCheckoutReservation(null);
     } catch (error) {
       if (isAxiosError(error)) {
         const data = error.response?.data;
@@ -73,9 +101,17 @@ export default function ReservationSummaryPanel({ userRoles }: PanelProps) {
           typeof data === 'string'
             ? data
             : (data?.message ?? data?.error ?? error.message);
-        setErrorMessage(`HTTP ${error.response?.status ?? 'sin respuesta'}: ${detail}`);
+        toast.update(
+          notificationId,
+          `HTTP ${error.response?.status ?? 'sin respuesta'}: ${detail}`,
+          'error',
+        );
       } else {
-        setErrorMessage(error instanceof Error ? error.message : 'Error desconocido');
+        toast.update(
+          notificationId,
+          error instanceof Error ? error.message : 'Error desconocido',
+          'error',
+        );
       }
     } finally {
       setPaymentInProgressId(null);
@@ -86,12 +122,8 @@ export default function ReservationSummaryPanel({ userRoles }: PanelProps) {
     return <p>Cargando reservas...</p>;
   }
 
-  if (errorMessage && (isStaff || reservations.length === 0)) {
-    return (
-      <p role="alert" style={{ color: '#b91c1c' }}>
-        {errorMessage}
-      </p>
-    );
+  if (loadError && (isStaff || reservations.length === 0)) {
+    return null;
   }
 
   const today = todayISO();
@@ -103,7 +135,7 @@ export default function ReservationSummaryPanel({ userRoles }: PanelProps) {
     .filter((r) => r.status === 'CHECKED_IN' || r.status === 'CHECKED_OUT')
     .reduce((total, r) => total + Number(r.totalAmount ?? 0), 0);
 
-  // Vista del huésped: todas sus reservas y pago simulado por reserva.
+  // Vista del huésped: todas sus reservas y pago de reserva.
   if (!isStaff) {
     if (reservations.length === 0) {
       return (
@@ -121,11 +153,6 @@ export default function ReservationSummaryPanel({ userRoles }: PanelProps) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
         <h3 style={{ color: '#3b0764', margin: 0 }}>Mis reservas</h3>
-        {paymentNotice && (
-          <p role="status" style={{ color: '#047857', margin: 0 }}>
-            {paymentNotice}
-          </p>
-        )}
         {reservations.map((reservation) => {
           const canPay =
             reservation.status === 'PENDIENTE' || reservation.status === 'CONFIRMADA';
@@ -171,9 +198,11 @@ export default function ReservationSummaryPanel({ userRoles }: PanelProps) {
                       type="button"
                       className="btn-primary"
                       disabled={paymentInProgressId === reservation.id}
-                      onClick={() => void payReservation(reservation.id)}
+                      onClick={() => {
+                        setCheckoutReservation(reservation);
+                      }}
                     >
-                      {paymentInProgressId === reservation.id ? 'Enviando...' : 'Pagar'}
+                      Pagar
                     </button>
                   )}
                 </div>
@@ -181,14 +210,21 @@ export default function ReservationSummaryPanel({ userRoles }: PanelProps) {
             </article>
           );
         })}
-        {errorMessage && (
-          <p role="alert" style={{ color: '#b91c1c', margin: 0 }}>
-            {errorMessage}
-          </p>
-        )}
         <p style={{ color: '#6b21a8', margin: 0 }}>
-          El pago es una simulación asíncrona; no se procesan tarjetas ni se cobra dinero real.
+          Completa los datos de pago para enviar la solicitud. No ingreses datos de una tarjeta personal.
         </p>
+        {checkoutReservation && (
+          <PaymentCheckout
+            reservation={checkoutReservation}
+            isSubmitting={paymentInProgressId === checkoutReservation.id}
+            onClose={() => {
+              if (paymentInProgressId !== checkoutReservation.id) {
+                setCheckoutReservation(null);
+              }
+            }}
+            onSubmit={() => void payReservation(checkoutReservation.id)}
+          />
+        )}
       </div>
     );
   }
