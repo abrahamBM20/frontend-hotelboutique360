@@ -12,7 +12,7 @@ import { Menu } from 'lucide-react';
 import { DashboardView } from './views/DashboardView';
 import { RoomsView } from './views/RoomsView';
 import { ReservationsView } from './views/ReservationsView';
-import { ReportsView } from './views/Reportsview';
+import { AdminDashboardView } from './views/AdminDashboardView';
 
 export const App: React.FC = () => {
   const auth = useAuth();
@@ -53,7 +53,7 @@ export const App: React.FC = () => {
       case 'reports':
         return (
           <RoleGuard allowedRoles={['ADMIN']} userRoles={userRoles}>
-            <ReportsView />
+            <AdminDashboardView />
           </RoleGuard>
         );
       default:
