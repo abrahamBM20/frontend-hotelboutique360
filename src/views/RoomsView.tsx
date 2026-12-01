@@ -3,6 +3,7 @@ import { isAxiosError } from 'axios';
 import { useAuth } from 'react-oidc-context';
 import axiosInstance from '../api/axiosInstance';
 import { createReservation } from '../api/reservationsApi';
+import { useToast } from '../components/toastContext';
 import type { Room, UserRole } from '../types';
 
 interface RoomsProps {
@@ -12,10 +13,10 @@ interface RoomsProps {
 export const RoomsView: React.FC<RoomsProps> = ({ userRoles }) => {
   const isAdmin = userRoles.includes('ADMIN');
   const auth = useAuth();
+  const toast = useToast();
 
   const [rooms, setRooms] = useState<Room[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [errorMessage, setErrorMessage] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
   const getErrorMessage = (error: unknown) => {
@@ -31,14 +32,14 @@ export const RoomsView: React.FC<RoomsProps> = ({ userRoles }) => {
         const response = await axiosInstance.get<Room[]>('/api/v1/rooms');
         setRooms(response.data);
       } catch (error) {
-        setErrorMessage(getErrorMessage(error));
+        toast.notify(getErrorMessage(error), 'error');
       } finally {
         setIsLoading(false);
       }
     };
 
     void loadRooms();
-  }, []);
+  }, [toast]);
 
   // Estados para el Modal y el Formulario
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -72,7 +73,10 @@ export const RoomsView: React.FC<RoomsProps> = ({ userRoles }) => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
-    setErrorMessage('');
+    const notificationId = toast.notify(
+      formData.id ? 'Actualizando habitación...' : 'Guardando habitación...',
+      'loading',
+    );
 
     const request = {
       roomNumber: formData.roomNumber ?? '',
@@ -92,8 +96,13 @@ export const RoomsView: React.FC<RoomsProps> = ({ userRoles }) => {
         setRooms((previous) => [...previous, response.data]);
       }
       closeModal();
+      toast.update(
+        notificationId,
+        formData.id ? 'Habitación actualizada correctamente.' : 'Habitación creada correctamente.',
+        'success',
+      );
     } catch (error) {
-      setErrorMessage(getErrorMessage(error));
+      toast.update(notificationId, getErrorMessage(error), 'error');
     } finally {
       setIsSaving(false);
     }
@@ -101,12 +110,13 @@ export const RoomsView: React.FC<RoomsProps> = ({ userRoles }) => {
 
   const handleDelete = async (id: string) => {
     if (window.confirm('¿Estás seguro de que deseas eliminar esta habitación?')) {
-      setErrorMessage('');
+      const notificationId = toast.notify('Eliminando habitación...', 'loading');
       try {
         await axiosInstance.delete(`/api/v1/rooms/${id}`);
         setRooms((previous) => previous.filter((room) => room.id !== id));
+        toast.update(notificationId, 'Habitación eliminada correctamente.', 'success');
       } catch (error) {
-        setErrorMessage(getErrorMessage(error));
+        toast.update(notificationId, getErrorMessage(error), 'error');
       }
     }
   };
@@ -115,8 +125,6 @@ export const RoomsView: React.FC<RoomsProps> = ({ userRoles }) => {
   // La reserva no se guarda aquí: se pide al BFF, que la encola en SNS y la crea la Lambda.
   const [bookingRoom, setBookingRoom] = useState<Room | null>(null);
   const [isBooking, setIsBooking] = useState(false);
-  const [bookingError, setBookingError] = useState('');
-  const [bookingNotice, setBookingNotice] = useState('');
   const [bookingForm, setBookingForm] = useState({ guestName: '', checkIn: '', checkOut: '', guests: 1 });
 
   const todayISO = () => new Date().toISOString().split('T')[0];
@@ -128,8 +136,6 @@ export const RoomsView: React.FC<RoomsProps> = ({ userRoles }) => {
 
   const openBooking = (room: Room) => {
     setBookingRoom(room);
-    setBookingError('');
-    setBookingNotice('');
     setBookingForm({
       guestName: auth.user?.profile?.email ?? '',
       checkIn: todayISO(),
@@ -156,7 +162,7 @@ export const RoomsView: React.FC<RoomsProps> = ({ userRoles }) => {
     e.preventDefault();
     if (!bookingRoom) return;
     setIsBooking(true);
-    setBookingError('');
+    const notificationId = toast.notify('Enviando solicitud de reserva...', 'loading');
     try {
       const created = await createReservation({
         guestName: bookingForm.guestName.trim() || 'Sin Nombre',
@@ -166,12 +172,16 @@ export const RoomsView: React.FC<RoomsProps> = ({ userRoles }) => {
         checkOut: bookingForm.checkOut || undefined,
         guests: bookingForm.guests,
       });
-      setBookingNotice(created.kafkaEventWarning
-        ? `Reserva ${created.id} aceptada. ${created.kafkaEventWarning}`
-        : `Reserva ${created.id} en cola para la habitación ${bookingRoom.roomNumber}.`);
+      toast.update(
+        notificationId,
+        created.kafkaEventWarning
+          ? `Reserva ${created.id} aceptada. ${created.kafkaEventWarning}`
+          : `Reserva ${created.id} en cola para la habitación ${bookingRoom.roomNumber}.`,
+        created.kafkaEventWarning ? 'warning' : 'success',
+      );
       setBookingRoom(null);
     } catch (error) {
-      setBookingError(getErrorMessage(error));
+      toast.update(notificationId, getErrorMessage(error), 'error');
     } finally {
       setIsBooking(false);
     }
@@ -190,8 +200,6 @@ export const RoomsView: React.FC<RoomsProps> = ({ userRoles }) => {
         )}
       </div>
 
-      {errorMessage && <p role="alert" style={{ color: '#b91c1c' }}>{errorMessage}</p>}
-      {bookingNotice && <p role="status" style={{ color: '#047857' }}>{bookingNotice}</p>}
       {isLoading && <p>Cargando habitaciones...</p>}
 
       {/* Grid de Habitaciones */}
@@ -340,7 +348,7 @@ export const RoomsView: React.FC<RoomsProps> = ({ userRoles }) => {
                   Cancelar
                 </button>
                 <button type="submit" className="btn-primary" style={{ flex: 1 }} disabled={isSaving}>
-                  {isSaving ? 'Guardando...' : 'Guardar'}
+                  Guardar
                 </button>
               </div>
             </form>
@@ -359,10 +367,6 @@ export const RoomsView: React.FC<RoomsProps> = ({ userRoles }) => {
             <h3 style={{ color: '#3b0764', marginTop: 0 }}>
               Reservar habitación {bookingRoom.roomNumber}
             </h3>
-
-            {bookingError && (
-              <p role="alert" style={{ color: '#b91c1c' }}>{bookingError}</p>
-            )}
 
             <form onSubmit={submitBooking} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
               <div>
@@ -402,7 +406,7 @@ export const RoomsView: React.FC<RoomsProps> = ({ userRoles }) => {
                   Cancelar
                 </button>
                 <button type="submit" className="btn-primary" style={{ flex: 1 }} disabled={isBooking}>
-                  {isBooking ? 'Enviando...' : 'Confirmar Reserva'}
+                  Confirmar Reserva
                 </button>
               </div>
             </form>

@@ -339,6 +339,83 @@ body {
 .badge-success { background: #f3e8ff; color: #6b21a8; }
 .badge-warning { background: #fef3c7; color: #b45309; }
 
+.toast-viewport {
+  position: fixed;
+  bottom: calc(1rem + env(safe-area-inset-bottom));
+  right: 1rem;
+  z-index: 3000;
+  display: grid;
+  gap: .75rem;
+  width: min(420px, calc(100vw - 2rem));
+  pointer-events: none;
+}
+
+.toast-card {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 32px;
+  align-items: start;
+  gap: .75rem;
+  padding: .9rem 1rem;
+  border: 1px solid #e9dff2;
+  border-left: 4px solid;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 12px 32px rgba(43, 21, 61, .18);
+  color: #2b153d;
+  animation: toast-enter .2s ease-out;
+  pointer-events: auto;
+}
+
+.toast-card-success { border-left-color: #059669; }
+.toast-card-error { border-left-color: #dc2626; }
+.toast-card-info,
+.toast-card-loading { border-left-color: #7c3aed; }
+.toast-card-warning { border-left-color: #d97706; }
+
+.toast-icon { margin-top: 2px; color: #7c3aed; }
+.toast-card-success .toast-icon { color: #059669; }
+.toast-card-error .toast-icon { color: #dc2626; }
+.toast-card-warning .toast-icon { color: #d97706; }
+.toast-icon-loading { animation: toast-spin 1s linear infinite; }
+
+.toast-copy {
+  display: grid;
+  gap: .2rem;
+  min-width: 0;
+}
+
+.toast-copy strong { font-size: .92rem; }
+.toast-copy span { color: #5b5563; font-size: .88rem; line-height: 1.4; overflow-wrap: anywhere; }
+
+.toast-dismiss {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #6b6470;
+  cursor: pointer;
+}
+
+.toast-dismiss:hover { background: #f4eff8; color: #3b0764; }
+
+@keyframes toast-enter {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes toast-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-card,
+  .toast-icon-loading { animation: none; }
+}
+
 button,
 input,
 select,
